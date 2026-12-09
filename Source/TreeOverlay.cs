@@ -19,8 +19,11 @@ namespace CanopyGhost
     /// stay the same, until the trees have swayed a set amount (read from the wind
     /// manager's sway counter: less often in calm wind, more often at higher game speed, never while paused or
     /// with plant sway off). The sway of these trees is small (their top edges move a pixel or two), so the lag
-    /// hardly shows. While the camera moves the picture is drawn at half resolution (redrawn sharp once the
-    /// camera stops). A margin past the visible edges was tried and dropped: it only made each redraw bigger.
+    /// hardly shows. Zoomed out the same sway covers fewer pixels: past FarZoom the allowed sway grows with the
+    /// zoom, and past NoSwayZoom the sway stays under a pixel and never causes a redraw. While the camera moves
+    /// the picture is drawn at half resolution (redrawn sharp once the camera stops), and past FarZoom a picture
+    /// that no longer covers the area is redrawn at most every MovingAreaFrames frames: for those few frames
+    /// things newly under canopies at the view's edge show without the see-through layer. A margin past the visible edges was tried and dropped: it only made each redraw bigger.
     /// The planes of each canopy tree are recorded while vanilla prints it (Plant.Print: random offset, flip,
     /// size, snow overlay, wind payload), with the tree's own material rather than the texture atlas one, so the
     /// picture sways with the trees.
@@ -53,6 +56,21 @@ namespace CanopyGhost
         // wind at normal speed (settings).
         private static float Scale => Mathf.Clamp(CanopyGhostMod.Settings.resolution, 0.25f, 1f);
         private static float SwayTolerance => Mathf.Clamp(CanopyGhostMod.Settings.refreshFrames, 1, 10);
+
+        // Camera size (half the view height in cells) past which redraws are thinned: the allowed sway grows in
+        // proportion to the zoom, and while the camera moves an out-of-area picture is kept a few frames.
+        private const float FarZoom = 30f;
+        // Camera size from which the sway is under a pixel (a pixel or two at close zoom, about 40 px per cell).
+        private const float NoSwayZoom = 60f;
+        // Past FarZoom while the camera moves, frames between redraws for an area the picture does not cover.
+        private const int MovingAreaFrames = 4;
+
+        private static bool SwayFresh(float sway, float zoom)
+        {
+            if (zoom >= NoSwayZoom)
+                return true;
+            return Mathf.Abs(sway - pictureSway) < SwayTolerance * Mathf.Max(1f, zoom / FarZoom);
+        }
 
         private static readonly AccessTools.FieldRef<WindManager, float> SwayHead =
             AccessTools.FieldRefAccess<WindManager, float>("plantSwayHead");
@@ -375,15 +393,17 @@ namespace CanopyGhost
             float zoom = cam.orthographicSize;
             bool zoomOk = moving ? Mathf.Abs(zoom - pictureZoom) <= ZoomTolerance * pictureZoom : Mathf.Approximately(zoom, pictureZoom);
             float sway = SwayHead(map.windManager);
-            bool fresh = Mathf.Abs(sway - pictureSway) < SwayTolerance;
-            bool keep = picture != null && picture.IsCreated() && pictureMap == map && Contains(pictureArea, need) && zoomOk
+            bool fresh = SwayFresh(sway, zoom);
+            // Zoomed out and moving: a picture that no longer covers the area is kept for a few frames.
+            bool areaOk = Contains(pictureArea, need) || moving && zoom > FarZoom && frame - pictureFrame < MovingAreaFrames;
+            bool keep = picture != null && picture.IsCreated() && pictureMap == map && areaOk && zoomOk
                         && pictureVersion == quadsVersion && fresh
                         && Mathf.Approximately(pictureScale, Scale) && picturePixelHeight == cam.pixelHeight
                         // A low-resolution picture made while moving is redrawn once the camera stops.
                         && !(pictureLowRes && !moving);
             if (!keep)
             {
-                int reason = picture == null || pictureMap != map ? 0 : !Contains(pictureArea, need) ? 1 : !zoomOk ? 2
+                int reason = picture == null || pictureMap != map ? 0 : !areaOk ? 1 : !zoomOk ? 2
                     : pictureVersion != quadsVersion ? 3 : !fresh ? 4 : 5;
                 RedrawReasons[reason]++;
                 Rect area = Rect.MinMaxRect(Mathf.Floor(need.xMin - RegionSlack), Mathf.Floor(need.yMin - RegionSlack),
