@@ -254,12 +254,12 @@ namespace CanopyGhost
                 atlasSource = mat;
         }
 
-        public static void PrintPlanePrefix(ref Vector3 center, Vector2 size, Material mat, bool flipUv, Color32[] colors,
-            float topVerticesAltitudeBias, float uvzPayload)
+        public static void PrintPlanePrefix(Vector3 center, Vector2 size, Material mat, bool flipUv, Color32[] colors,
+            ref float topVerticesAltitudeBias, float uvzPayload)
         {
             if (printing == null || mat == null)
                 return;
-            center.y += ColumnOffset(printing.tree.Position.x);
+            topVerticesAltitudeBias += ColumnTilt(printing.tree.Position.x);
             Material own = atlasSource ?? mat;
             atlasSource = null;
             printing.planes.Add(new Plane
@@ -270,22 +270,26 @@ namespace CanopyGhost
             });
         }
 
-        // ---- Column offsets ----
+        // ---- Column tilts ----
         // Plant.Print puts the bottom of every grown tree at the same height above its cell (it clamps with the
         // size factor, not the plane size), so two big trees in one row with the same size range and almost the
         // same growth have nearly the same plane and z-fight in thin stripes where they overlap. Each column gets
-        // its own small altitude step, so overlapping neighbours always differ. The steps are shuffled
-        // (0, half, 1, half+1, ...) so no direction is always in front, repeat only after the widest canopy, and
-        // stay well below the row-to-row difference (0.1 / tree size), so trees further south stay in front.
-        // A step is larger than the snow overlay lift (0.00037), so a tree's snow never rises above its neighbour.
-        private const float ColumnStep = 0.0005f;
+        // its own small extra lift of the top edge, so overlapping neighbours always differ above the bottom.
+        // A tilt, not a raised bottom: both planes still start at the same bottom height, so they meet only
+        // there and never swap front and back halfway up the canopy (a raised bottom against a steeper, smaller
+        // neighbour crossed at mid height). Trees of clearly different size keep vanilla's order (smaller in
+        // front); the tilt only decides between nearly equal ones. The steps are shuffled (0, half, 1, half+1,
+        // ...) so no direction is always in front and repeat only after the widest canopy. The largest tilt
+        // stays far below the 0.1 lift itself, so a tree one row further north never catches up with the one
+        // in front of it within a canopy height (0.1 / 0.011 = 9 cells).
+        private const float ColumnStep = 0.001f;
         private const int MaxColumnCycle = 12;
         private static int columnCycle = 1;
         // Better Trees may set the sizes after this class starts or when its settings change, so the cycle is
         // worked out again on the first tree printed in a frame.
         private static int columnCycleFrame = -1;
 
-        private static float ColumnOffset(int x)
+        private static float ColumnTilt(int x)
         {
             int i = x % columnCycle;
             int level = (i % 2 == 0) ? i / 2 : (columnCycle + 1) / 2 + i / 2;
